@@ -13,8 +13,23 @@ logo.addEventListener('click',e=>{if(e.ctrlKey&&e.shiftKey){e.preventDefault();l
 logo.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')return;holding=true;if(taps>=3)holdTimer=setTimeout(()=>{if(holding){taps=0;location.href='settings.html'}},700)});
 function cancelHold(){holding=false;clearTimeout(holdTimer)}for(const event of ['pointerup','pointercancel','pointerleave'])logo.addEventListener(event,cancelHold);
 logo.addEventListener('contextmenu',e=>{if(taps>=3)e.preventDefault()});
-let selected=new Set(),date='',busy=false;
-async function refresh(){if(busy)return;try{await rollover();const s=await state();date=s.playing_date;$('nav-date').textContent=nice(date);$('date').replaceChildren();const label=document.createElement('span');label.textContent="Who's playing?";const day=document.createElement('strong');day.textContent=nice(date);$('date').append(label,day);$('allocation').textContent='Group allocation: '+resetText(s.next_reset);const rows=await req('GET','golf_test_attendance?select=player&playing_date=eq.'+date);selected=new Set(rows.map(x=>x.player));$('count').textContent=selected.size+' Playing / '+(19-selected.size)+' Not confirmed';const box=$('players');box.replaceChildren();for(const name of names){const b=document.createElement('button');b.type='button';b.className='player'+(selected.has(name)?' on':'');const strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=name;small.textContent=selected.has(name)?'✅ Playing':'○ Not confirmed';b.append(strong,small);b.onclick=()=>toggle(name);box.append(b)}$('status').textContent='Connected • Checking reset every 5 seconds'}catch(e){$('status').textContent='Error: '+e.message}}
-async function toggle(name){busy=true;try{if(selected.has(name))await req('DELETE','golf_test_attendance?playing_date=eq.'+date+'&player=eq.'+encodeURIComponent(name));else await req('POST','golf_test_attendance',[{playing_date:date,player:name}])}catch(e){alert(e.message)}finally{busy=false;await refresh()}}
+let selected=new Set(),date='',busy=false,requestId=0;
+async function refresh(){if(busy)return;const id=++requestId;try{await rollover();const s=await state();if(id!==requestId)return;date=s.playing_date;$('nav-date').textContent=nice(date);$('date').replaceChildren();const label=document.createElement('span');label.textContent="Who's playing?";const day=document.createElement('strong');day.textContent=nice(date);$('date').append(label,day);$('allocation').textContent='Group allocation: '+resetText(s.next_reset);const rows=await req('GET','golf_test_attendance?select=player&playing_date=eq.'+date);if(id!==requestId)return;selected=new Set(rows.map(x=>x.player));$('count').textContent=selected.size+' Playing / '+(19-selected.size)+' Not confirmed';const box=$('players');box.replaceChildren();for(const name of names){const b=document.createElement('button');b.type='button';b.className='player'+(selected.has(name)?' on':'');const strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=name;small.textContent=selected.has(name)?'? Playing':'? Not confirmed';b.append(strong,small);b.onclick=()=>toggle(name);box.append(b)}$('status').textContent='Connected • Confirmations saved to Supabase'}catch(e){$('status').textContent='Error: '+e.message}}
+async function toggle(name){
+ if(busy||!date)return;
+ busy=true;
+ const intended=!selected.has(name),when=date;
+ document.querySelectorAll('.player').forEach(b=>b.disabled=true);
+ $('status').textContent='Saving '+name+'…';
+ try{
+   const result=await req('POST','rpc/golf_test_set_attendance',
+     {p_date:when,p_player:name,p_confirm:intended});
+   if(result.confirmed!==intended||result.player!==name)throw Error('Save not verified');
+   $('status').textContent=name+(intended?' confirmed':' withdrawn')+' for '+nice(when)+' • Saved';
+ }catch(e){
+   $('status').textContent='Not saved: '+e.message;
+   alert('Selection NOT saved. '+e.message);
+ }finally{busy=false;await refresh()}
+}
 refresh();setInterval(refresh,5000);
 </script></body></html>
